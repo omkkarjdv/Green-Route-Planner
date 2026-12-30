@@ -200,6 +200,12 @@ function App() {
 
       {error && <div className="error">{error}</div>}
 
+      {routeData?.air_quality_warning && (
+        <div className="warning-banner" role="alert">
+          ⚠️ {routeData.air_quality_warning}
+        </div>
+      )}
+
       {routeData && routeData.routes?.length > 0 && (
         <>
           {routeData.recommended_route_id != null && (

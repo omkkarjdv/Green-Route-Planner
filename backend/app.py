@@ -414,8 +414,11 @@ def fetch_air_quality_for_routes(route_geometries):
             for key, future in future_map.items():
                 try:
                     results_by_key[key] = future.result()
-                except (requests.exceptions.RequestException, RuntimeError, ValueError):
-                    app.logger.warning("Air quality lookup failed for a route sample point.")
+                except (requests.exceptions.RequestException, RuntimeError, ValueError) as error:
+                    app.logger.warning(
+                        "Air quality lookup failed for a route sample point: %s",
+                        error if isinstance(error, RuntimeError) else type(error).__name__,
+                    )
                     results_by_key[key] = None
                     failed_count += 1
 
@@ -562,6 +565,12 @@ def calculate_green_route_scores(routes, aqi_standard="ind_cpcb"):
             and route.get("distance_km") is not None
         )
     ]
+
+    for route in routes:
+        route.setdefault("aqi_component", None)
+        route.setdefault("time_component", None)
+        route.setdefault("distance_component", None)
+        route.setdefault("green_route_score", None)
 
     if not valid_routes:
         return routes, "unavailable"
@@ -843,6 +852,18 @@ def find_route():
                 "aqi_higher_is_better": aqi_higher_is_better,
                 "unique_aq_queries": unique_aq_queries,
                 "failed_aq_queries": failed_aq_count,
+                "air_quality_warning": (
+                    (
+                        "Air quality data could not be retrieved from Google Air Quality API. "
+                        "Verify that Air Quality API is enabled and allowed for this API key in Google Cloud Console."
+                    )
+                    if unique_aq_queries > 0 and failed_aq_count == unique_aq_queries
+                    else (
+                        f"Air quality data was unavailable for {failed_aq_count} of {unique_aq_queries} sampled points."
+                        if failed_aq_count > 0
+                        else None
+                    )
+                ),
                 "routes": routes,
                 "routing_source": "Google Maps Routes API",
                 "air_quality_source": "Google Maps Air Quality API",
