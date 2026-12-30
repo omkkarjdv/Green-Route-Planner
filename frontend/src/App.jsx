@@ -1,15 +1,5 @@
 import { useState } from "react";
 import axios from "axios";
-
-import {
-  MapContainer,
-  TileLayer,
-  GeoJSON,
-  CircleMarker,
-  Popup,
-  useMap,
-} from "react-leaflet";
-
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -18,1160 +8,450 @@ import {
   Tooltip,
   Legend,
 } from "chart.js";
-
 import { Bar } from "react-chartjs-2";
 
-import "leaflet/dist/leaflet.css";
+import LocationSearch from "./components/LocationSearch";
+import GoogleMapView from "./components/GoogleMapView";
+import GoogleMapPicker from "./components/GoogleMapPicker";
+import {
+  formatMetric,
+  getPollutionColor,
+  getPollutionEmoji,
+  getScoreDescription,
+} from "./utils/airQuality";
 import "./App.css";
 
+ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend);
 
-ChartJS.register(
-  CategoryScale,
-  LinearScale,
-  BarElement,
-  Tooltip,
-  Legend
-);
-
-
-
-function FitRoutes({ routes }) {
-
-  const map = useMap();
-
-  if (routes && routes.length > 0) {
-
-    const allCoordinates = [];
-
-    routes.forEach((route) => {
-
-      route.geometry.coordinates.forEach(
-        ([lng, lat]) => {
-
-          allCoordinates.push([
-            lat,
-            lng,
-          ]);
-
-        }
-      );
-
-    });
-
-    if (allCoordinates.length > 0) {
-
-      map.fitBounds(
-        allCoordinates,
-        {
-          padding: [40, 40],
-        }
-      );
-    }
-  }
-
-  return null;
-}
-
-
-
-
-function getPollutionColor(aqi) {
-
-  if (aqi === null || aqi === undefined) {
-    return "#808080";
-  }
-
-  if (aqi <= 20) {
-    return "#2e7d32";
-  }
-
-  if (aqi <= 40) {
-    return "#66bb6a";
-  }
-
-  if (aqi <= 60) {
-    return "#f9a825";
-  }
-
-  if (aqi <= 80) {
-    return "#ef6c00";
-  }
-
-  if (aqi <= 100) {
-    return "#e53935";
-  }
-
-  return "#8e0000";
-}
-
-
-
-function getPollutionEmoji(category) {
-
-  switch (category) {
-
-    case "Good":
-      return "🟢";
-
-    case "Fair":
-      return "🟢";
-
-    case "Moderate":
-      return "🟡";
-
-    case "Poor":
-      return "🟠";
-
-    case "Very Poor":
-      return "🔴";
-
-    case "Extremely Poor":
-      return "🔴";
-
-    default:
-      return "⚪";
-  }
-}
-
-
-
-function getScoreDescription(score) {
-
-  if (
-    score === null ||
-    score === undefined
-  ) {
-    return "Score unavailable";
-  }
-
-  if (score <= 20) {
-    return "Excellent overall route";
-  }
-
-  if (score <= 40) {
-    return "Very good overall route";
-  }
-
-  if (score <= 60) {
-    return "Good overall route";
-  }
-
-  if (score <= 80) {
-    return "Average overall route";
-  }
-
-  return "Less suitable overall route";
-}
-
-
+const API_BASE = (
+  import.meta.env.VITE_API_BASE || "http://127.0.0.1:5000"
+).replace(/\/$/, "");
 
 function App() {
+  const [source, setSource] = useState("");
+  const [destination, setDestination] = useState("");
+  const [sourceSelection, setSourceSelection] = useState(null);
+  const [destinationSelection, setDestinationSelection] = useState(null);
+  const [picking, setPicking] = useState(null);
+  const [routeData, setRouteData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [showHeatmap, setShowHeatmap] = useState(false);
 
-  const [source, setSource] =
-    useState("");
-
-  const [destination, setDestination] =
-    useState("");
-
-  const [routeData, setRouteData] =
-    useState(null);
-
-  const [loading, setLoading] =
-    useState(false);
-
-  const [error, setError] =
-    useState("");
-
-
+  function selectLocation(field, item) {
+    if (field === "source") {
+      setSource(item.label);
+      setSourceSelection(item);
+    } else {
+      setDestination(item.label);
+      setDestinationSelection(item);
+    }
+    setRouteData(null);
+    setError("");
+  }
 
   const findRoute = async () => {
-
-    if (!source || !destination) {
-
-      alert(
-        "Please enter both source and destination."
+    if (!sourceSelection || !destinationSelection || picking) {
+      setError(
+        "Please confirm both locations using suggestions, coordinates, or map pins."
       );
-
       return;
     }
 
     setLoading(true);
-
     setError("");
-
     setRouteData(null);
 
     try {
-
-      const response = await axios.post(
-
-        "http://127.0.0.1:5000/api/find-route",
-
-        {
-          source,
-          destination,
-        }
-      );
-
-      console.log(
-        "Backend response:",
-        response.data
-      );
-
-      setRouteData(
-        response.data
-      );
-
-    } catch (error) {
-
-      console.error(
-        "Route error:",
-        error
-      );
-
+      const response = await axios.post(`${API_BASE}/api/find-route`, {
+        source,
+        destination,
+        source_coordinates: sourceSelection.coordinates,
+        destination_coordinates: destinationSelection.coordinates,
+      });
+      setRouteData(response.data);
+    } catch (err) {
       setError(
-
-        error.response?.data?.error ||
-
-        "Unable to find route."
+        err.response?.data?.error ||
+          "Unable to find route. Check that the backend is running and API keys are configured."
       );
-
     } finally {
-
       setLoading(false);
     }
   };
 
-
+  const aqiStandard = routeData?.aqi_standard || "ind_cpcb";
+  const aqiLabel = routeData?.aqi_standard_label || "AQI";
+  const isSingleRoute = routeData?.scoring_mode === "absolute_single_route";
 
   const chartData = routeData
     ? {
-
-        labels:
-          routeData.routes.map(
-            (route) =>
-              `Route ${route.route_id}`
-          ),
-
+        labels: routeData.routes.map((route) => `Route ${route.route_id}`),
         datasets: [
-
           {
-            label: "AQI",
-
-            data:
-              routeData.routes.map(
-                (route) =>
-                  route.average_aqi
-              ),
-
-            backgroundColor:
-              routeData.routes.map(
-                (route) =>
-                  getPollutionColor(
-                    route.average_aqi
-                  )
-              ),
-
+            label: aqiLabel,
+            data: routeData.routes.map((route) => route.average_aqi),
+            backgroundColor: routeData.routes.map((route) =>
+              getPollutionColor(route.average_aqi, aqiStandard)
+            ),
             borderWidth: 1,
           },
-
           {
-            label:
-              "Green Route Score",
-
-            data:
-              routeData.routes.map(
-                (route) =>
-                  route.green_route_score
-              ),
-
-            backgroundColor:
-              "#607d8b",
-
+            label: "Green Route Score (lower is better)",
+            data: routeData.routes.map((route) => route.green_route_score),
+            backgroundColor: "#607d8b",
             borderWidth: 1,
           },
         ],
       }
     : null;
 
-
   const chartOptions = {
-
     responsive: true,
-
     plugins: {
-
-      legend: {
-        display: true,
-      },
-
+      legend: { display: true },
       tooltip: {
-
         callbacks: {
-
-          label: function (context) {
-
-            return (
-              `${context.dataset.label}: ` +
-              `${context.raw}`
-            );
-          },
+          label: (context) => `${context.dataset.label}: ${context.raw ?? "N/A"}`,
         },
       },
     },
-
     scales: {
-
       y: {
-
         beginAtZero: true,
-
-        title: {
-
-          display: true,
-
-          text: "Score",
-        },
+        title: { display: true, text: "Value" },
       },
     },
   };
 
-
+  const pickerInitialCoordinates =
+    (picking === "source" ? sourceSelection : destinationSelection)
+      ?.coordinates ||
+    sourceSelection?.coordinates ||
+    destinationSelection?.coordinates ||
+    null;
 
   return (
-
     <div className="app">
-
-
-      <div className="header">
-
-        <h1>
-          🌱 Green Route Planner
-        </h1>
-
-        <p>
-          Air Quality-Aware Route Planning System
-        </p>
-
-      </div>
-
-
+      <header className="header">
+        <h1>🌱 Green Route Planner</h1>
+        <p>Air Quality-Aware Route Planning powered by Google Maps Platform</p>
+      </header>
 
       <div className="search-box">
+        <LocationSearch
+          label="Source"
+          value={source}
+          selected={sourceSelection}
+          apiBase={API_BASE}
+          disabled={loading}
+          onChange={(v) => {
+            setSource(v);
+            setSourceSelection(null);
+            setRouteData(null);
+          }}
+          onSelect={(item) => selectLocation("source", item)}
+          onPick={() => setPicking("source")}
+        />
 
-        <div className="input-group">
-
-          <label>
-            Source
-          </label>
-
-          <input
-
-            type="text"
-
-            placeholder="Enter starting location"
-
-            value={source}
-
-            onChange={(e) =>
-              setSource(e.target.value)
-            }
-
-          />
-
-        </div>
-
-
-        <div className="input-group">
-
-          <label>
-            Destination
-          </label>
-
-          <input
-
-            type="text"
-
-            placeholder="Enter destination"
-
-            value={destination}
-
-            onChange={(e) =>
-              setDestination(e.target.value)
-            }
-
-          />
-
-        </div>
-
+        <LocationSearch
+          label="Destination"
+          value={destination}
+          selected={destinationSelection}
+          apiBase={API_BASE}
+          disabled={loading}
+          onChange={(v) => {
+            setDestination(v);
+            setDestinationSelection(null);
+            setRouteData(null);
+          }}
+          onSelect={(item) => selectLocation("destination", item)}
+          onPick={() => setPicking("destination")}
+        />
 
         <button
-
+          type="button"
+          className="btn-primary find-route-btn"
           onClick={findRoute}
-
-          disabled={loading}
-
+          disabled={
+            loading || Boolean(picking) || !sourceSelection || !destinationSelection
+          }
         >
-
-          {loading
-            ? "Finding Routes..."
-            : "Find Route"}
-
+          {loading ? "Finding Routes..." : "Find Route"}
         </button>
-
       </div>
 
-
-
-      {error && (
-
-        <div className="error">
-
-          {error}
-
-        </div>
-
+      {picking && (
+        <GoogleMapPicker
+          key={picking}
+          field={picking}
+          initialCoordinates={pickerInitialCoordinates}
+          onConfirm={(coords) => {
+            selectLocation(picking, {
+              label: `Map pin (${coords[1].toFixed(6)}, ${coords[0].toFixed(6)})`,
+              coordinates: coords,
+              provider: "Map Pin",
+            });
+            setPicking(null);
+          }}
+          onCancel={() => setPicking(null)}
+        />
       )}
 
+      {error && <div className="error">{error}</div>}
 
-
-      {routeData &&
-        routeData.routes?.length > 0 && (
-
+      {routeData && routeData.routes?.length > 0 && (
         <>
-
-
-
-          <div className="recommended">
-
-            <div className="recommended-icon">
-              🌱
+          {routeData.recommended_route_id != null && (
+            <div className="recommended">
+              <div className="recommended-icon">🌱</div>
+              <div>
+                <h2>
+                  {isSingleRoute
+                    ? "Route Air Quality Summary"
+                    : "Recommended Green Route"}
+                </h2>
+                <p>
+                  {isSingleRoute ? (
+                    <>
+                      Google Routes returned a single driving route. Score is
+                      based solely on absolute air quality ({aqiLabel}).
+                    </>
+                  ) : (
+                    <>
+                      <strong>Route {routeData.recommended_route_id}</strong>{" "}
+                      has the best overall Green Route Score.
+                    </>
+                  )}
+                </p>
+                <p className="recommendation-reason">
+                  {isSingleRoute ? (
+                    <>
+                      Scale: <strong>{aqiLabel}</strong>
+                      {routeData.aqi_higher_is_better
+                        ? " (higher = cleaner)"
+                        : " (lower = cleaner)"}
+                      .
+                    </>
+                  ) : (
+                    <>
+                      Balances <strong>50% air quality</strong>,{" "}
+                      <strong>30% travel time</strong> (traffic-aware) and{" "}
+                      <strong>20% distance</strong>.
+                    </>
+                  )}
+                </p>
+              </div>
             </div>
+          )}
 
-            <div>
-
-              <h2>
-                Recommended Green Route
-              </h2>
-
-              <p>
-
-                <strong>
-                  Route{" "}
-                  {routeData.recommended_route_id}
-                </strong>
-
-                {" "}has the best overall
-                Green Route Score.
-
-              </p>
-
-              <p className="recommendation-reason">
-
-                The score balances:
-
-                <strong>
-                  {" "}50% air quality
-                </strong>,
-
-                <strong>
-                  {" "}30% travel time
-                </strong>
-
-                and
-
-                <strong>
-                  {" "}20% distance
-                </strong>.
-
-              </p>
-
-            </div>
-
-          </div>
-
-
-
-          <div className="routes-section">
-
+          <section className="routes-section">
             <h2>
-              Available Routes
+              Available Routes ({routeData.route_count})
             </h2>
-
-
             <div className="route-grid">
+              {routeData.routes.map((route) => {
+                const isRecommended =
+                  route.route_id === routeData.recommended_route_id &&
+                  !isSingleRoute;
 
-              {routeData.routes.map(
-                (route) => {
-
-                  const isRecommended =
-
-                    route.route_id ===
-                    routeData.recommended_route_id;
-
-
-                  return (
-
-                    <div
-
-                      className={`route-card ${
-                        isRecommended
-                          ? "recommended-card"
-                          : ""
-                      }`}
-
-                      key={route.route_id}
-
-                    >
-
-                      <div className="route-card-header">
-
-                        <h3>
-                          🚗 Route {route.route_id}
-                        </h3>
-
-
-                        {isRecommended && (
-
-                          <span className="recommended-badge">
-
-                            ⭐ Recommended
-
-                          </span>
-
+                return (
+                  <div
+                    className={`route-card ${
+                      isRecommended ? "recommended-card" : ""
+                    }`}
+                    key={route.route_id}
+                  >
+                    <div className="route-card-header">
+                      <div>
+                        <h3>🚗 Route {route.route_id}</h3>
+                        {route.description && (
+                          <small className="route-subtitle">
+                            via {route.description}
+                          </small>
                         )}
-
                       </div>
-
-
-                      <div className="route-details">
-
-                        <p>
-
-                          <strong>
-                            Distance:
-                          </strong>{" "}
-
-                          {route.distance_km} km
-
-                        </p>
-
-
-                        <p>
-
-                          <strong>
-                            Travel Time:
-                          </strong>{" "}
-
-                          {route.duration_minutes} min
-
-                        </p>
-
-
-                        <p>
-
-                          <strong>
-                            AQI:
-                          </strong>{" "}
-
-                          {route.average_aqi}
-
-                        </p>
-
-
-                        <p>
-
-                          <strong>
-                            PM2.5:
-                          </strong>{" "}
-
-                          {route.average_pm2_5}
-                          {" "}µg/m³
-
-                        </p>
-
-
-                        <p>
-
-                          <strong>
-                            PM10:
-                          </strong>{" "}
-
-                          {route.average_pm10}
-                          {" "}µg/m³
-
-                        </p>
-
-
-                        <div className="pollution-level">
-
-                          <span>
-
-                            {getPollutionEmoji(
-                              route.pollution_category
-                            )}
-
-                          </span>
-
-                          <strong>
-
-                            {route.pollution_category}
-
-                          </strong>
-
-                        </div>
-
-
-
-                        <div className="green-score-box">
-
-                          <div className="green-score-title">
-
-                            🌱 Green Route Score
-
-                          </div>
-
-
-                          <div className="green-score">
-
-                            {route.green_route_score}
-
-                          </div>
-
-
-                          <div className="score-description">
-
-                            {getScoreDescription(
-                              route.green_route_score
-                            )}
-
-                          </div>
-
-
-                          <div className="score-components">
-
-                            <div>
-
-                              <span>
-                                Air Quality
-                              </span>
-
-                              <strong>
-                                {route.aqi_component}
-                              </strong>
-
-                            </div>
-
-
-                            <div>
-
-                              <span>
-                                Travel Time
-                              </span>
-
-                              <strong>
-                                {route.time_component}
-                              </strong>
-
-                            </div>
-
-
-                            <div>
-
-                              <span>
-                                Distance
-                              </span>
-
-                              <strong>
-                                {route.distance_component}
-                              </strong>
-
-                            </div>
-
-                          </div>
-
-                        </div>
-
-                      </div>
-
+                      {isRecommended && (
+                        <span className="recommended-badge">⭐ Recommended</span>
+                      )}
                     </div>
 
-                  );
-                }
-              )}
+                    <div className="route-details">
+                      <p>
+                        <strong>Distance:</strong>{" "}
+                        {formatMetric(route.distance_km, "km")}
+                      </p>
+                      <p>
+                        <strong>Travel Time (traffic):</strong>{" "}
+                        {formatMetric(route.duration_minutes, "min")}
+                      </p>
+                      <p>
+                        <strong>{aqiLabel}:</strong>{" "}
+                        {formatMetric(route.average_aqi)}
+                      </p>
+                      <p>
+                        <strong>PM2.5:</strong>{" "}
+                        {formatMetric(route.average_pm2_5, "µg/m³")}
+                      </p>
+                      <p>
+                        <strong>PM10:</strong>{" "}
+                        {formatMetric(route.average_pm10, "µg/m³")}
+                      </p>
+                      {route.dominant_pollutant && (
+                        <p>
+                          <strong>Dominant Pollutant:</strong>{" "}
+                          {route.dominant_pollutant.toUpperCase()}
+                        </p>
+                      )}
 
+                      <div className="pollution-level">
+                        <span>{getPollutionEmoji(route.pollution_category)}</span>
+                        <strong>{route.pollution_category}</strong>
+                      </div>
+
+                      <div className="green-score-box">
+                        <div className="green-score-title">
+                          🌱 Green Route Score
+                        </div>
+                        <div className="green-score">
+                          {formatMetric(route.green_route_score)}
+                        </div>
+                        <div className="score-description">
+                          {getScoreDescription(
+                            route.green_route_score,
+                            routeData.scoring_mode
+                          )}
+                        </div>
+                        <div className="score-components">
+                          <div>
+                            <span>Air Quality</span>
+                            <strong>{formatMetric(route.aqi_component)}</strong>
+                          </div>
+                          <div>
+                            <span>Travel Time</span>
+                            <strong>{formatMetric(route.time_component)}</strong>
+                          </div>
+                          <div>
+                            <span>Distance</span>
+                            <strong>
+                              {formatMetric(route.distance_component)}
+                            </strong>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
+          </section>
 
-          </div>
-
-
-
-
-          <div className="scoring-info">
-
-            <h2>
-              🧮 How Green Route Score Works
-            </h2>
-
+          <section className="scoring-info">
+            <h2>🧮 How Green Route Score Works</h2>
             <p>
-
-              Each route is evaluated using
-              three normalized factors:
-
+              {isSingleRoute
+                ? "Because only one route was returned, the score reflects absolute air quality burden (0 = cleanest, 100 = most polluted)."
+                : "Each route is evaluated using three normalized factors (lower Green Route Score = better route):"}
             </p>
-
-
             <div className="weight-grid">
-
               <div>
-
-                <span>
-                  🌫️
-                </span>
-
-                <strong>
-                  Air Quality
-                </strong>
-
-                <b>
-                  50%
-                </b>
-
+                <span>🌫️</span>
+                <strong>Air Quality ({aqiLabel})</strong>
+                <b>50%</b>
               </div>
-
-
               <div>
-
-                <span>
-                  ⏱️
-                </span>
-
-                <strong>
-                  Travel Time
-                </strong>
-
-                <b>
-                  30%
-                </b>
-
+                <span>⏱️</span>
+                <strong>Travel Time (traffic)</strong>
+                <b>30%</b>
               </div>
-
-
               <div>
-
-                <span>
-                  📏
-                </span>
-
-                <strong>
-                  Distance
-                </strong>
-
-                <b>
-                  20%
-                </b>
-
+                <span>📏</span>
+                <strong>Distance</strong>
+                <b>20%</b>
               </div>
-
             </div>
-
-
             <p className="score-note">
-
               <strong>
-                Lower Green Route Score = Better Route
+                Air Quality lookups used: {routeData.unique_aq_queries} unique
+                points
+                {routeData.failed_aq_queries > 0
+                  ? ` (${routeData.failed_aq_queries} failed)`
+                  : ""}
               </strong>
-
             </p>
+          </section>
 
-          </div>
-
-
-        
-
-          <div className="chart-section">
-
-            <h2>
-              📊 Route Comparison
-            </h2>
-
+          <section className="chart-section">
+            <h2>📊 Route Comparison</h2>
             <p className="chart-description">
-
-              Compare air quality and overall
-              Green Route Score.
-
+              Compare {aqiLabel} and overall Green Route Score.
             </p>
-
-
             <div className="chart-container">
-
-              <Bar
-
-                data={chartData}
-
-                options={chartOptions}
-
-              />
-
+              <Bar data={chartData} options={chartOptions} />
             </div>
+          </section>
 
-          </div>
-
-
-        
-
-          <div className="map-section">
-
-            <h2>
-              🗺️ Route Map
-            </h2>
-
-            <p className="map-description">
-
-              Route colors represent air quality.
-              The thick dark-green route is the
-              recommended Green Route.
-
-            </p>
-
+          <section className="map-section">
+            <div className="map-header-row">
+              <div>
+                <h2>🗺️ Route Map</h2>
+                <p className="map-description">
+                  Route colors represent air quality. The thick dark-green route
+                  is the recommended Green Route.
+                </p>
+              </div>
+              <label className="heatmap-toggle">
+                <input
+                  type="checkbox"
+                  checked={showHeatmap}
+                  onChange={(e) => setShowHeatmap(e.target.checked)}
+                />
+                Show Air Quality Heatmap
+              </label>
+            </div>
 
             <div className="map-container">
-
-              <MapContainer
-
-                center={[
-
-                  routeData.source_coordinates[1],
-
-                  routeData.source_coordinates[0],
-
-                ]}
-
-                zoom={11}
-
-                style={{
-                  height: "600px",
-                  width: "100%",
-                }}
-
-              >
-
-                <TileLayer
-
-                  attribution="&copy; OpenStreetMap contributors"
-
-                  url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-
-                />
-
-
-
-                {[
-
-                  ...routeData.routes.filter(
-                    (route) =>
-                      route.route_id !==
-                      routeData.recommended_route_id
-                  ),
-
-                  ...routeData.routes.filter(
-                    (route) =>
-                      route.route_id ===
-                      routeData.recommended_route_id
-                  ),
-
-                ].map((route) => {
-
-                  const isRecommended =
-
-                    route.route_id ===
-                    routeData.recommended_route_id;
-
-
-                  return (
-
-                    <GeoJSON
-
-                      key={route.route_id}
-
-                      data={route.geometry}
-
-                      style={{
-
-                        color:
-                          isRecommended
-                            ? "#1b5e20"
-                            : getPollutionColor(
-                                route.average_aqi
-                              ),
-
-                        weight:
-                          isRecommended
-                            ? 10
-                            : 5,
-
-                        opacity:
-                          isRecommended
-                            ? 1
-                            : 0.65,
-
-                        lineCap:
-                          "round",
-
-                        lineJoin:
-                          "round",
-
-                      }}
-
-                      onEachFeature={(
-                        feature,
-                        layer
-                      ) => {
-
-                        layer.bindPopup(`
-
-                          <div style="
-                            min-width: 190px;
-                            font-family: Arial;
-                          ">
-
-                            <strong>
-                              🚗 Route ${route.route_id}
-                            </strong>
-
-                            ${
-                              isRecommended
-                                ? `
-                                  <br />
-                                  <strong
-                                    style="
-                                      color:#2e7d32;
-                                    "
-                                  >
-                                    ⭐ RECOMMENDED
-                                    GREEN ROUTE
-                                  </strong>
-                                `
-                                : ""
-                            }
-
-                            <br /><br />
-
-                            Distance:
-                            ${route.distance_km} km
-
-                            <br />
-
-                            Travel Time:
-                            ${route.duration_minutes} min
-
-                            <br />
-
-                            AQI:
-                            ${route.average_aqi}
-
-                            <br />
-
-                            Pollution:
-                            ${route.pollution_category}
-
-                            <br />
-
-                            Green Score:
-                            ${route.green_route_score}
-
-                          </div>
-
-                        `);
-
-                      }}
-
-                    />
-
-                  );
-
-                })}
-
-
-
-                <CircleMarker
-
-                  center={[
-
-                    routeData.source_coordinates[1],
-
-                    routeData.source_coordinates[0],
-
-                  ]}
-
-                  radius={10}
-
-                  pathOptions={{
-
-                    color: "blue",
-
-                    fillColor: "blue",
-
-                    fillOpacity: 1,
-
-                  }}
-
-                >
-
-                  <Popup>
-
-                    <strong>
-                      Source
-                    </strong>
-
-                    <br />
-
-                    {routeData.source}
-
-                  </Popup>
-
-                </CircleMarker>
-
-
-
-                <CircleMarker
-
-                  center={[
-
-                    routeData.destination_coordinates[1],
-
-                    routeData.destination_coordinates[0],
-
-                  ]}
-
-                  radius={10}
-
-                  pathOptions={{
-
-                    color: "red",
-
-                    fillColor: "red",
-
-                    fillOpacity: 1,
-
-                  }}
-
-                >
-
-                  <Popup>
-
-                    <strong>
-                      Destination
-                    </strong>
-
-                    <br />
-
-                    {routeData.destination}
-
-                  </Popup>
-
-                </CircleMarker>
-
-
-                <FitRoutes
-                  routes={routeData.routes}
-                />
-
-              </MapContainer>
-
+              <GoogleMapView
+                routeData={routeData}
+                apiBase={API_BASE}
+                showHeatmap={showHeatmap}
+              />
             </div>
-
-
 
             <div className="map-legend">
-
-              <div className="map-legend-title">
-
-                🗺️ Map Legend
-
-              </div>
-
-
+              <div className="map-legend-title">🗺️ Map Legend</div>
               <div className="map-legend-item">
-
-                <span className="legend-line recommended-line"></span>
-
-                <span>
-                  ⭐ Recommended Green Route
-                </span>
-
+                <span className="legend-line recommended-line" />
+                <span>Recommended Green Route</span>
               </div>
-
-
               <div className="map-legend-item">
-
-                <span className="legend-dot green-dot"></span>
-
-                <span>
-                  Good / Fair AQI
-                </span>
-
+                <span className="legend-dot green-dot" />
+                <span>Good / Satisfactory</span>
               </div>
-
-
               <div className="map-legend-item">
-
-                <span className="legend-dot yellow-dot"></span>
-
-                <span>
-                  Moderate AQI
-                </span>
-
+                <span className="legend-dot yellow-dot" />
+                <span>Moderate</span>
               </div>
-
-
               <div className="map-legend-item">
-
-                <span className="legend-dot orange-dot"></span>
-
-                <span>
-                  Poor AQI
-                </span>
-
+                <span className="legend-dot orange-dot" />
+                <span>Poor</span>
               </div>
-
-
               <div className="map-legend-item">
-
-                <span className="legend-dot red-dot"></span>
-
-                <span>
-                  High AQI
-                </span>
-
+                <span className="legend-dot red-dot" />
+                <span>Very Poor / Severe</span>
               </div>
-
             </div>
+          </section>
 
-          </div>
-
-
-
-          <div className="data-source">
-
-            Air quality data:
-            Open-Meteo Air Quality API
-
-            <br />
-
-            Route data:
-            OpenRouteService
-
-          </div>
-
+          <footer className="data-source">
+            Routing: {routeData.routing_source} · Air quality:{" "}
+            {routeData.air_quality_source} ({aqiLabel}) · Search: Google Places
+            API
+          </footer>
         </>
-
       )}
-
     </div>
-
   );
 }
-
 
 export default App;
